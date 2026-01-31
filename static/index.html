@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kiosk信息展示机管理面板</title>
+    <link rel="stylesheet" href="/static/css/dashboard.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Kiosk信息展示机管理面板</h1>
+            <div class="status-indicator" id="connectionStatus">
+                <span class="status-dot"></span>
+                <span class="status-text">连接状态</span>
+            </div>
+        </header>
+
+        <main>
+            <!-- 状态监控面板 -->
+            <section class="panel" id="statusPanel">
+                <h2>系统状态</h2>
+                <div class="status-grid">
+                    <div class="status-card">
+                        <h3>CPU使用率</h3>
+                        <div class="status-value" id="cpuPercent">--%</div>
+                        <div class="status-bar">
+                            <div class="progress-bar" id="cpuBar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                    <div class="status-card">
+                        <h3>内存使用率</h3>
+                        <div class="status-value" id="memoryPercent">--%</div>
+                        <div class="status-bar">
+                            <div class="progress-bar" id="memoryBar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                    <div class="status-card">
+                        <h3>磁盘使用率</h3>
+                        <div class="status-value" id="diskPercent">--%</div>
+                        <div class="status-bar">
+                            <div class="progress-bar" id="diskBar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                    <div class="status-card">
+                        <h3>Kiosk状态</h3>
+                        <div class="status-value" id="kioskStatus">未知</div>
+                        <div class="status-detail" id="kioskUrl">URL: --</div>
+                    </div>
+                    <div class="status-card">
+                        <h3>调度状态</h3>
+                        <div class="status-value" id="scheduleStatus">未知</div>
+                        <div class="status-detail" id="scheduleDetail">内容: --</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 内容管理面板 -->
+            <section class="panel" id="contentPanel">
+                <h2>内容管理</h2>
+                <div class="control-group">
+                    <label for="contentSelect">选择要显示的内容:</label>
+                    <select id="contentSelect">
+                        <option value="">选择内容...</option>
+                    </select>
+                    <button id="switchContentBtn" class="btn btn-primary">切换内容</button>
+                </div>
+            </section>
+
+            <!-- 调度管理面板 -->
+            <section class="panel" id="schedulePanel">
+                <h2>调度管理</h2>
+                <div class="control-group">
+                    <div class="input-group">
+                        <label for="displayDuration">显示时长 (秒):</label>
+                        <input type="number" id="displayDuration" min="10" max="3600" value="300">
+                    </div>
+                    <button id="updateScheduleBtn" class="btn btn-primary">更新调度</button>
+                    <button id="enableScheduleBtn" class="btn btn-secondary">启用调度</button>
+                    <button id="disableScheduleBtn" class="btn btn-secondary">禁用调度</button>
+                </div>
+                <div class="content-list" id="contentList">
+                    <h3>内容列表</h3>
+                    <ul id="contentListUl"></ul>
+                </div>
+            </section>
+
+            <!-- 服务控制面板 -->
+            <section class="panel" id="controlPanel">
+                <h2>服务控制</h2>
+                <div class="control-group">
+                    <button id="restartKioskBtn" class="btn btn-warning">重启Kiosk浏览器</button>
+                    <button id="wakeScreenBtn" class="btn btn-info">唤醒屏幕</button>
+                    <button id="stopServiceBtn" class="btn btn-danger">停止服务</button>
+                    <button id="restartServiceBtn" class="btn btn-danger">重启服务</button>
+                </div>
+            </section>
+        </main>
+
+        <footer>
+            <p>Kiosk信息展示机管理系统 &copy; 2026</p>
+        </footer>
+    </div>
+
+    <script src="/static/js/dashboard.js"></script>
+</body>
+</html>
