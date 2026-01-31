@@ -7,11 +7,13 @@ chromium_args:
 - --disable-plugins
 chromium_path: /usr/bin/chromium
 content_directory: ~/00works/shareslide/reveal
+content_durations:
+- 15
+- 15
 content_list:
 - news_em.html
-- cn399317.html
 - cn_news.html
-display_duration: 300
+display_duration: 30
 enable_schedule: true
 host: 0.0.0.0
 port: 8000

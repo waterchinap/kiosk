@@ -55,33 +55,31 @@
                 </div>
             </section>
 
-            <!-- 内容管理面板 -->
+            <!-- 内容编排面板 -->
             <section class="panel" id="contentPanel">
-                <h2>内容管理</h2>
-                <div class="control-group">
-                    <label for="contentSelect">选择要显示的内容:</label>
-                    <select id="contentSelect">
-                        <option value="">选择内容...</option>
-                    </select>
-                    <button id="switchContentBtn" class="btn btn-primary">切换内容</button>
-                </div>
-            </section>
-
-            <!-- 调度管理面板 -->
-            <section class="panel" id="schedulePanel">
-                <h2>调度管理</h2>
+                <h2>内容编排</h2>
                 <div class="control-group">
                     <div class="input-group">
-                        <label for="displayDuration">显示时长 (秒):</label>
-                        <input type="number" id="displayDuration" min="10" max="3600" value="300">
+                        <label for="globalDisplayDuration">全局默认显示时长 (秒):</label>
+                        <input type="number" id="globalDisplayDuration" min="5" max="3600" value="60">
                     </div>
-                    <button id="updateScheduleBtn" class="btn btn-primary">更新调度</button>
-                    <button id="enableScheduleBtn" class="btn btn-secondary">启用调度</button>
-                    <button id="disableScheduleBtn" class="btn btn-secondary">禁用调度</button>
+                    <button id="editContentBtn" class="btn btn-secondary">编辑内容</button>
+                    <button id="updateContentBtn" class="btn btn-primary">更新配置</button>
                 </div>
-                <div class="content-list" id="contentList">
-                    <h3>内容列表</h3>
-                    <ul id="contentListUl"></ul>
+                <div class="content-editor">
+                    <table id="contentTable">
+                        <thead>
+                            <tr>
+                                <th>文件路径</th>
+                                <th>显示时长 (秒)</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="contentTableBody">
+                            <!-- 内容行将通过JavaScript动态添加 -->
+                        </tbody>
+                    </table>
+                    <button id="addContentRowBtn" class="btn btn-secondary">添加内容行</button>
                 </div>
             </section>
 

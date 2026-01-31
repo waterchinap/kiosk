@@ -1,8 +1,8 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Body
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Body, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 import sys
@@ -10,6 +10,7 @@ import os
 import threading
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+import json
 
 from config import load_config, DEFAULT_CONFIG
 from kiosk_manager import KioskManager
@@ -115,10 +116,17 @@ async def lifespan(app: FastAPI):
         import json
         import urllib.parse
         content_param = urllib.parse.quote(json.dumps(processed_content_list))
-        duration_param = config.display_duration
 
-        # 构造revealdisplay.html的URL，带参数
-        display_url = f"/static/revealdisplay.html?content={content_param}&duration={duration_param}"
+        # 处理内容时长：如果有单独的内容时长配置，则使用；否则使用全局时长
+        if hasattr(config, 'content_durations') and config.content_durations:
+            # 如果有单独的内容时长配置，使用它
+            duration_param = json.dumps(config.content_durations)
+        else:
+            # 否则使用全局时长
+            duration_param = config.display_duration
+
+        # 构造revealdisplay.html的URL，带参数，包括内容服务器端口
+        display_url = f"/static/revealdisplay.html?content={content_param}&duration={duration_param}&content_server_port={content_server_port}"
     else:
         logger.warning("没有配置内容列表，Kiosk将显示空白页面")
         display_url = "/static/revealdisplay.html"
@@ -209,11 +217,14 @@ async def get_status():
     if schedule_manager:
         schedule_status = schedule_manager.get_current_content_info()
 
+    config_data = config.model_dump() if config else {}
+    # 移除时间戳，因为我们现在使用简化的重启流程
+
     return {
         "system": system_info,
         "kiosk": kiosk_status,
         "schedule": schedule_status,
-        "config": config.model_dump() if config else {},
+        "config": config_data,
         "initialized_components": {
             "kiosk_manager": kiosk_manager is not None,
             "screen_manager": screen_manager is not None,
@@ -269,6 +280,8 @@ async def update_config(request_data: dict = Body(...)):
         current_config["content_list"] = request_data["content_list"]
     if "display_duration" in request_data:
         current_config["display_duration"] = request_data["display_duration"]
+    if "content_durations" in request_data:
+        current_config["content_durations"] = request_data["content_durations"]
     if "enable_schedule" in request_data:
         current_config["enable_schedule"] = request_data["enable_schedule"]
 
@@ -280,8 +293,11 @@ async def update_config(request_data: dict = Body(...)):
     config = load_config()
 
     return {
-        "message": "配置已更新，需要重启服务才能生效",
-        "needs_restart": True
+        "message": "配置已更新到YAML文件，请重启服务以应用更改",
+        "needs_restart": True,
+        "updated_fields": list(request_data.keys()),
+        "content_list": current_config.get("content_list", []),
+        "display_duration": current_config.get("display_duration", 60)
     }
 
 
@@ -300,22 +316,94 @@ async def restart_kiosk():
     if kiosk_manager:
         # 重新构建revealdisplay.html的URL
         config = load_config()  # 重新加载配置
-        if config.content_list:
-            processed_content_list = []
+
+        # 使用现有的内容HTTP服务器，而不是重启它
+        global content_server, content_server_thread
+
+        # 获取当前内容服务器的端口
+        content_server_port = content_server.server_port if content_server else None
+
+        # 如果内容服务器没有运行，启动它
+        if not content_server:
+            content_directories = set()
             for path in config.content_list:
                 if os.path.isabs(path):
                     abs_path = path
                 else:
                     abs_path = os.path.join(config.content_directory, path)
-                processed_content_list.append(os.path.abspath(abs_path))
+                content_directories.add(str(Path(abs_path).parent))
 
+            if content_directories:
+                serve_dir = os.path.expanduser(config.content_directory)
+                if not os.path.exists(serve_dir):
+                    if content_directories:
+                        serve_dir = next(iter(content_directories))
+
+                class ContentRequestHandler(SimpleHTTPRequestHandler):
+                    def __init__(self, *args, **kwargs):
+                        super().__init__(*args, directory=serve_dir, **kwargs)
+
+                content_server = HTTPServer(("127.0.0.1", 0), ContentRequestHandler)
+                content_server_port = content_server.server_port
+                content_server_thread = threading.Thread(target=content_server.serve_forever, daemon=True)
+                content_server_thread.start()
+                logger.info(f'内容文件HTTP服务器已启动，端口: {content_server_port}')
+            else:
+                content_server = None
+                content_server_port = None
+                logger.warning('没有配置内容列表，无法启动内容文件HTTP服务器')
+        else:
+            # 如果内容服务器已经在运行，获取其端口
+            content_server_port = content_server.server_port
+            logger.info(f'使用现有的内容文件HTTP服务器，端口: {content_server_port}')
+
+        # 构造内容列表的URL版本（使用HTTP服务器）
+        if config.content_list and content_server_port:
+            processed_content_list = []
+            # 获取服务目录，这应该与lifespan函数中的一致
+            serve_dir = os.path.expanduser(config.content_directory)
+            if not os.path.exists(serve_dir):
+                # 如果content_directory不存在，使用第一个内容文件的目录
+                content_directories = set()
+                for path in config.content_list:
+                    if os.path.isabs(path):
+                        abs_path = path
+                    else:
+                        abs_path = os.path.join(config.content_directory, path)
+                    content_directories.add(str(Path(abs_path).parent))
+                if content_directories:
+                    serve_dir = next(iter(content_directories))
+
+            for path in config.content_list:
+                if os.path.isabs(path):
+                    abs_path = path
+                else:
+                    abs_path = os.path.join(config.content_directory, path)
+                abs_path = os.path.abspath(abs_path)
+                # 计算相对于服务目录的路径
+                rel_path = os.path.relpath(abs_path, serve_dir)
+                content_url = f"http://127.0.0.1:{content_server_port}/{rel_path}"
+                processed_content_list.append(content_url)
+        else:
+            processed_content_list = []
+
+        # 构造revealdisplay.html的URL，包含内容列表和显示时长参数
+        if processed_content_list:
             import json
             import urllib.parse
             content_param = urllib.parse.quote(json.dumps(processed_content_list))
-            duration_param = config.display_duration
 
-            display_url = f"/static/revealdisplay.html?content={content_param}&duration={duration_param}"
+            # 处理内容时长：如果有单独的内容时长配置，则使用；否则使用全局时长
+            if hasattr(config, 'content_durations') and config.content_durations:
+                # 如果有单独的内容时长配置，使用它
+                duration_param = json.dumps(config.content_durations)
+            else:
+                # 否则使用全局时长
+                duration_param = config.display_duration
+
+            display_url = f"/static/revealdisplay.html?content={content_param}&duration={duration_param}&content_server_port={content_server_port}"
         else:
+            logger.warning("没有配置内容列表，Kiosk将显示空白页面")
             display_url = "/static/revealdisplay.html"
 
         full_url = f"http://localhost:{config.port}{display_url}"
@@ -323,6 +411,9 @@ async def restart_kiosk():
         return {"message": "Kiosk已重启", "success": True}
     else:
         raise HTTPException(status_code=500, detail="Kiosk管理器未初始化")
+
+
+# 移除实时更新功能，使用简化的重启流程
 
 
 @app.post("/api/screen/wake")
@@ -424,23 +515,75 @@ async def restart_service():
         # 重启所有组件
         screen_manager.start_inhibit()
 
-        # 启动Kiosk（显示revealdisplay.html页面）
-        if config.content_list:
-            # 处理内容列表路径
+        # 启动内容HTTP服务器
+        global content_server, content_server_thread
+
+        # 先关闭现有的内容服务器
+        if content_server:
+            content_server.shutdown()
+            content_server.server_close()
+            logger.info('内容文件HTTP服务器已关闭')
+
+        # 启动新的内容HTTP服务器
+        content_directories = set()
+        for path in config.content_list:
+            if os.path.isabs(path):
+                abs_path = path
+            else:
+                abs_path = os.path.join(config.content_directory, path)
+            content_directories.add(str(Path(abs_path).parent))
+
+        if content_directories:
+            serve_dir = os.path.expanduser(config.content_directory)
+            if not os.path.exists(serve_dir):
+                if content_directories:
+                    serve_dir = next(iter(content_directories))
+
+            class ContentRequestHandler(SimpleHTTPRequestHandler):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, directory=serve_dir, **kwargs)
+
+            content_server = HTTPServer(("127.0.0.1", 0), ContentRequestHandler)
+            content_server_port = content_server.server_port
+            content_server_thread = threading.Thread(target=content_server.serve_forever, daemon=True)
+            content_server_thread.start()
+            logger.info(f'内容文件HTTP服务器已启动，端口: {content_server_port}')
+        else:
+            content_server = None
+            content_server_port = None
+            logger.warning('没有配置内容列表，无法启动内容文件HTTP服务器')
+
+        # 构造内容列表的URL版本（使用HTTP服务器）
+        if config.content_list and content_server_port:
             processed_content_list = []
             for path in config.content_list:
                 if os.path.isabs(path):
                     abs_path = path
                 else:
                     abs_path = os.path.join(config.content_directory, path)
-                processed_content_list.append(os.path.abspath(abs_path))
+                abs_path = os.path.abspath(abs_path)
+                # 计算相对于服务目录的路径
+                rel_path = os.path.relpath(abs_path, serve_dir)
+                content_url = f"http://127.0.0.1:{content_server_port}/{rel_path}"
+                processed_content_list.append(content_url)
+        else:
+            processed_content_list = []
 
+        # 启动Kiosk（显示revealdisplay.html页面）
+        if processed_content_list:
             import json
             import urllib.parse
             content_param = urllib.parse.quote(json.dumps(processed_content_list))
-            duration_param = config.display_duration
 
-            display_url = f"/static/revealdisplay.html?content={content_param}&duration={duration_param}"
+            # 处理内容时长：如果有单独的内容时长配置，则使用；否则使用全局时长
+            if hasattr(config, 'content_durations') and config.content_durations:
+                # 如果有单独的内容时长配置，使用它
+                duration_param = json.dumps(config.content_durations)
+            else:
+                # 否则使用全局时长
+                duration_param = config.display_duration
+
+            display_url = f"/static/revealdisplay.html?content={content_param}&duration={duration_param}&content_server_port={content_server_port}"
         else:
             display_url = "/static/revealdisplay.html"
 
@@ -448,15 +591,19 @@ async def restart_service():
 
         # 启动调度管理（如果启用）
         # 在新架构中，调度由revealdisplay.html页面内的JavaScript处理
-        if config.enable_schedule and config.content_list:
+        if config.enable_schedule and config.content_list and content_server_port:
             processed_content_list = []
             for path in config.content_list:
                 if os.path.isabs(path):
                     abs_path = path
                 else:
                     abs_path = os.path.join(config.content_directory, path)
-                processed_content_list.append(abs_path)
-            schedule_manager.set_content_list([f"file://{os.path.abspath(p)}" for p in processed_content_list])
+                abs_path = os.path.abspath(abs_path)
+                # 计算相对于服务目录的路径
+                rel_path = os.path.relpath(abs_path, serve_dir)
+                content_url = f"http://127.0.0.1:{content_server_port}/{rel_path}"
+                processed_content_list.append(content_url)
+            schedule_manager.set_content_list(processed_content_list)
             # 不再启动定时调度，因为由前端JavaScript处理
             logger.info("内容列表已传递给前端，由JavaScript处理定时切换")
 

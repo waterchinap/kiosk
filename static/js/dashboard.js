@@ -14,7 +14,7 @@ class KioskDashboard {
         // 状态元素
         this.connectionStatusDot = document.querySelector('#connectionStatus .status-dot');
         this.connectionStatusText = document.querySelector('#connectionStatus .status-text');
-        
+
         this.cpuPercentEl = document.getElementById('cpuPercent');
         this.memoryPercentEl = document.getElementById('memoryPercent');
         this.diskPercentEl = document.getElementById('diskPercent');
@@ -26,16 +26,12 @@ class KioskDashboard {
         this.scheduleStatusEl = document.getElementById('scheduleStatus');
         this.scheduleDetailEl = document.getElementById('scheduleDetail');
 
-        // 内容管理元素
-        this.contentSelectEl = document.getElementById('contentSelect');
-        this.switchContentBtn = document.getElementById('switchContentBtn');
-
-        // 调度管理元素
-        this.displayDurationEl = document.getElementById('displayDuration');
-        this.updateScheduleBtn = document.getElementById('updateScheduleBtn');
-        this.enableScheduleBtn = document.getElementById('enableScheduleBtn');
-        this.disableScheduleBtn = document.getElementById('disableScheduleBtn');
-        this.contentListUl = document.getElementById('contentListUl');
+        // 内容编排元素
+        this.globalDisplayDurationEl = document.getElementById('globalDisplayDuration');
+        this.editContentBtn = document.getElementById('editContentBtn');
+        this.updateContentBtn = document.getElementById('updateContentBtn');
+        this.addContentRowBtn = document.getElementById('addContentRowBtn');
+        this.contentTableBody = document.getElementById('contentTableBody');
 
         // 控制按钮
         this.restartKioskBtn = document.getElementById('restartKioskBtn');
@@ -45,14 +41,11 @@ class KioskDashboard {
     }
 
     bindEvents() {
-        // 内容管理事件
-        this.switchContentBtn.addEventListener('click', () => this.switchContent());
-        
-        // 调度管理事件
-        this.updateScheduleBtn.addEventListener('click', () => this.updateSchedule());
-        this.enableScheduleBtn.addEventListener('click', () => this.toggleSchedule(true));
-        this.disableScheduleBtn.addEventListener('click', () => this.toggleSchedule(false));
-        
+        // 内容编排事件
+        this.editContentBtn.addEventListener('click', () => this.toggleEditContent());
+        this.updateContentBtn.addEventListener('click', () => this.updateContentConfig());
+        this.addContentRowBtn.addEventListener('click', () => this.addContentRow());
+
         // 服务控制事件
         this.restartKioskBtn.addEventListener('click', () => this.restartKiosk());
         this.wakeScreenBtn.addEventListener('click', () => this.wakeScreen());
@@ -62,7 +55,7 @@ class KioskDashboard {
 
     async loadInitialData() {
         await this.fetchStatus();
-        await this.loadContentList();
+        await this.loadContentConfig();
     }
 
     async fetchStatus() {
@@ -143,151 +136,148 @@ class KioskDashboard {
         }
     }
 
-    async loadContentList() {
+    async loadContentConfig() {
         try {
             const response = await fetch(`${this.apiBaseUrl}/api/status`);
             if (!response.ok) {
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
             const data = await response.json();
-            
-            if (data.config && data.config.content_list) {
-                this.populateContentSelect(data.config.content_list);
+
+            if (data.config) {
+                // 设置全局默认显示时长
+                if (data.config.display_duration) {
+                    this.globalDisplayDurationEl.value = data.config.display_duration;
+                }
+
+                // 填充内容表格
+                if (data.config.content_list) {
+                    this.populateContentTable(data.config.content_list, data.config.display_duration || 60);
+                }
             }
         } catch (error) {
-            console.error('加载内容列表失败:', error);
+            console.error('加载内容配置失败:', error);
         }
     }
 
-    populateContentSelect(contentList) {
-        // 清空现有选项
-        this.contentSelectEl.innerHTML = '<option value="">选择内容...</option>';
-        
-        // 添加新选项
+    populateContentTable(contentList, defaultDuration) {
+        // 清空现有行
+        this.contentTableBody.innerHTML = '';
+
+        // 添加新行
         contentList.forEach((item, index) => {
-            const option = document.createElement('option');
-            option.value = item;
-            // 显示文件名而不是完整路径
-            const fileName = item.split('/').pop() || item;
-            option.textContent = fileName;
-            this.contentSelectEl.appendChild(option);
+            this.addRowToTable(item, defaultDuration);
         });
     }
 
-    async switchContent() {
-        const selectedValue = this.contentSelectEl.value;
-        if (!selectedValue) {
-            this.showMessage('请选择要切换的内容', 'error');
-            return;
-        }
+    addRowToTable(filePath = '', duration = 60) {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+            <td><input type="text" class="editable" value="${filePath}" placeholder="输入文件路径"></td>
+            <td><input type="number" class="editable" value="${duration}" min="5" max="3600"></td>
+            <td class="action-cell">
+                <button class="btn btn-danger remove-row-btn">删除</button>
+            </td>
+        `;
+        this.contentTableBody.appendChild(row);
 
-        this.showLoading(this.switchContentBtn);
-        
-        try {
-            const response = await fetch(`${this.apiBaseUrl}/api/content/switch`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ file_path: selectedValue })
-            });
-
-            const result = await response.json();
-            
-            if (response.ok) {
-                this.showMessage(result.message || '内容切换成功', 'success');
-                // 刷新状态
-                setTimeout(() => this.fetchStatus(), 1000);
+        // 绑定删除按钮事件
+        const removeBtn = row.querySelector('.remove-row-btn');
+        removeBtn.addEventListener('click', () => {
+            if (this.contentTableBody.children.length > 1) {
+                this.contentTableBody.removeChild(row);
             } else {
-                throw new Error(result.detail || '切换失败');
+                this.showMessage('至少需要保留一行内容配置', 'error');
             }
-        } catch (error) {
-            console.error('切换内容失败:', error);
-            this.showMessage(`切换内容失败: ${error.message}`, 'error');
-        } finally {
-            this.hideLoading(this.switchContentBtn);
+        });
+    }
+
+    toggleEditContent() {
+        // 切换编辑模式
+        document.body.classList.toggle('edit-mode');
+        const isEditing = document.body.classList.contains('edit-mode');
+
+        if (isEditing) {
+            this.editContentBtn.textContent = '取消编辑';
+            this.showMessage('已进入编辑模式，可以修改内容文件路径和播放时间', 'success');
+        } else {
+            this.editContentBtn.textContent = '编辑内容';
+            this.showMessage('已退出编辑模式', 'info');
         }
     }
 
-    async updateSchedule() {
-        const duration = parseInt(this.displayDurationEl.value);
-        if (isNaN(duration) || duration < 10) {
-            this.showMessage('显示时长至少为10秒', 'error');
+    addContentRow() {
+        // 添加新的内容行
+        this.addRowToTable('', this.globalDisplayDurationEl.value || 60);
+        this.showMessage('已添加新的内容行', 'success');
+    }
+
+    async updateContentConfig() {
+        // 获取表格中的所有数据
+        const contentRows = Array.from(this.contentTableBody.querySelectorAll('tr'));
+        const contentList = [];
+        const contentDurations = [];
+
+        for (const row of contentRows) {
+            const inputs = row.querySelectorAll('input');
+            const filePath = inputs[0].value.trim();
+            const duration = parseInt(inputs[1].value) || parseInt(this.globalDisplayDurationEl.value) || 60;
+
+            if (filePath) {
+                contentList.push(filePath);
+                contentDurations.push(duration);
+            }
+        }
+
+        if (contentList.length === 0) {
+            this.showMessage('至少需要配置一项内容', 'error');
             return;
         }
 
-        this.showLoading(this.updateScheduleBtn);
+        this.showLoading(this.updateContentBtn);
 
         try {
-            // 获取当前内容列表
-            const response = await fetch(`${this.apiBaseUrl}/api/status`);
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-            const data = await response.json();
-            const contentList = data.config?.content_list || [];
-
-            // 使用新的配置更新API
-            const response2 = await fetch(`${this.apiBaseUrl}/api/config/update`, {
+            // 使用配置更新API来更新yaml文件
+            const response = await fetch(`${this.apiBaseUrl}/api/config/update`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({
                     content_list: contentList,
-                    display_duration: duration
+                    content_durations: contentDurations,
+                    display_duration: parseInt(this.globalDisplayDurationEl.value) || 60
                 })
-            });
-
-            const result = await response2.json();
-
-            if (response2.ok) {
-                // 显示需要重启服务的消息
-                this.showMessage(result.message || '配置已更新，需要重启服务才能生效', 'success');
-
-                // 询问用户是否立即重启服务
-                if (confirm('配置已更新，需要重启服务才能生效。是否立即重启？')) {
-                    await this.restartService();
-                }
-            } else {
-                throw new Error(result.detail || '更新失败');
-            }
-        } catch (error) {
-            console.error('更新配置失败:', error);
-            this.showMessage(`更新配置失败: ${error.message}`, 'error');
-        } finally {
-            this.hideLoading(this.updateScheduleBtn);
-        }
-    }
-
-    async toggleSchedule(enable) {
-        this.showLoading(enable ? this.enableScheduleBtn : this.disableScheduleBtn);
-
-        try {
-            const endpoint = enable ? `${this.apiBaseUrl}/api/schedule/enable` : `${this.apiBaseUrl}/api/schedule/disable`;
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                }
             });
 
             const result = await response.json();
 
             if (response.ok) {
-                this.showMessage(result.message || `调度已${enable ? '启用' : '禁用'}`, 'success');
-                // 刷新状态
-                setTimeout(() => this.fetchStatus(), 1000);
+                this.showMessage(result.message || '内容配置已更新到YAML文件，请重启服务以应用更改', 'success');
             } else {
-                throw new Error(result.detail || `调度${enable ? '启用' : '禁用'}失败`);
+                throw new Error(result.detail || '更新失败');
             }
         } catch (error) {
-            console.error(`调度${enable ? '启用' : '禁用'}失败:`, error);
-            this.showMessage(`调度${enable ? '启用' : '禁用'}失败: ${error.message}`, 'error');
+            console.error('更新内容配置失败:', error);
+            this.showMessage(`更新内容配置失败: ${error.message}`, 'error');
         } finally {
-            this.hideLoading(enable ? this.enableScheduleBtn : this.disableScheduleBtn);
+            this.hideLoading(this.updateContentBtn);
         }
     }
+
+    async notifyFrontendUpdate() {
+        try {
+            // 前端会定期检查更新，不需要额外的通知
+            // 我们只需确保配置已更新即可
+            console.log('通知前端播放器检查更新...');
+        } catch (error) {
+            console.warn('通知前端更新时出现错误:', error);
+        }
+    }
+
+    // 移除旧的updateSchedule函数，因为功能已整合到内容编排中
+
+    // 移除旧的调度控制函数，因为功能已整合到内容编排中
 
     async restartKiosk() {
         if (!confirm('确定要重启Kiosk浏览器吗？')) {

@@ -97,6 +97,7 @@
         let currentIndex = 0;
         let intervalId = null;
         let displayDuration = 30000; // 默认30秒
+        let contentDurations = []; // 存储每个内容的时长
         let isPlaying = false;
         let countdownValue = 0;
         let countdownInterval = null;
@@ -149,6 +150,11 @@
             // 更新状态显示
             updateStatus();
 
+            // 如果有内容特定的时长，更新显示时长
+            if (contentDurations && contentDurations.length > 0 && contentDurations[currentIndex] !== undefined) {
+                displayDuration = contentDurations[currentIndex];
+            }
+
             // 重置倒计时
             resetCountdown();
         }
@@ -164,16 +170,16 @@
         function resetCountdown() {
             countdownValue = Math.floor(displayDuration / 1000);
             countdownSpan.textContent = countdownValue;
-            
+
             if (countdownInterval) {
                 clearInterval(countdownInterval);
             }
-            
+
             if (isPlaying) {
                 countdownInterval = setInterval(() => {
                     countdownValue--;
                     countdownSpan.textContent = countdownValue;
-                    
+
                     if (countdownValue <= 0) {
                         nextSlide();
                     }
@@ -231,17 +237,51 @@
             }
 
             contentList = list.map(item => {
-                // 确保路径以file://开头
-                if (typeof item === 'string' && !item.startsWith('http')) {
-                    if (!item.startsWith('file://')) {
-                        return `file://${item}`;
+                // 如果是字符串类型的路径，处理成正确的URL格式
+                if (typeof item === 'string') {
+                    // 如果已经是HTTP URL，直接使用
+                    if (item.startsWith('http://') || item.startsWith('https://')) {
+                        return item;
                     }
-                    return item;
+                    // 如果是file:// URL，直接使用
+                    else if (item.startsWith('file://')) {
+                        return item;
+                    }
+                    // 否则，假定是文件路径，需要转换为HTTP URL
+                    else {
+                        // 从URL参数获取内容服务器端口
+                        const urlParams = new URLSearchParams(window.location.search);
+                        const contentServerPort = urlParams.get('content_server_port');
+
+                        if (contentServerPort) {
+                            // 如果有内容服务器端口，构造HTTP URL
+                            if (item.startsWith('/')) {
+                                // 绝对路径
+                                return `http://127.0.0.1:${contentServerPort}${item}`;
+                            } else {
+                                // 相对路径
+                                return `http://127.0.0.1:${contentServerPort}/${item}`;
+                            }
+                        } else {
+                            // 如果没有内容服务器端口，尝试使用file://协议
+                            return `file://${item}`;
+                        }
+                    }
                 }
                 return item;
             });
 
-            displayDuration = duration;
+            // 处理时长：可能是全局时长（数字）或每个内容的时长（数组）
+            if (Array.isArray(duration)) {
+                // 如果是数组，表示每个内容有自己的时长
+                contentDurations = duration.map(d => typeof d === 'number' ? d * 1000 : 30000); // 转换为毫秒
+                displayDuration = contentDurations[currentIndex] || 30000; // 使用当前内容的时长
+            } else {
+                // 如果是单个数字，表示全局时长
+                displayDuration = duration;
+                contentDurations = []; // 重置内容时长数组
+            }
+
             currentIndex = 0;
 
             // 显示第一张幻灯片
@@ -271,7 +311,24 @@
             }
 
             if (urlParams.has('duration')) {
-                config.duration = parseInt(urlParams.get('duration')) * 1000; // 转换为毫秒
+                try {
+                    // 持续时间可能是单个数字（全局时长）或数组（每个内容的时长）
+                    let durationParam = urlParams.get('duration');
+                    durationParam = decodeURIComponent(durationParam);
+                    const parsedDuration = JSON.parse(durationParam);
+
+                    if (Array.isArray(parsedDuration)) {
+                        // 如果是数组，表示每个内容有不同的时长
+                        config.duration = parsedDuration;
+                    } else {
+                        // 如果是单个数字，表示全局时长
+                        config.duration = parseInt(parsedDuration) * 1000; // 转换为毫秒
+                    }
+                } catch (e) {
+                    console.error('解析持续时间失败:', e);
+                    // 如果解析失败，尝试作为普通数字处理
+                    config.duration = parseInt(urlParams.get('duration')) * 1000;
+                }
             }
 
             return config;
@@ -396,7 +453,7 @@
         window.addEventListener('message', function(event) {
             // 验证消息来源（在实际部署中应该更严格）
             // if (event.origin !== window.location.origin) return;
-            
+
             const command = event.data.command;
             switch(command) {
                 case 'setContentList':
@@ -421,8 +478,14 @@
                 case 'goToSlide':
                     showContent(event.data.index);
                     break;
+                case 'refreshContent':
+                    // 刷新内容列表，从URL参数或API获取最新配置
+                    window.location.reload();
+                    break;
             }
         });
+
+        // 移除自动更新检查功能，使用手动重启方式
     </script>
 </body>
 </html>

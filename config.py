@@ -12,7 +12,8 @@ class KioskConfig(BaseModel):
     # 展示内容配置
     content_directory: str = "./static/html"
     content_list: List[str] = []
-    display_duration: int = 30  # 每个内容显示秒数
+    content_durations: List[int] = []  # 每个内容的显示时长，如果为空则使用display_duration
+    display_duration: int = 30  # 默认每个内容显示秒数
 
     # Chromium配置
     chromium_path: str = "/usr/bin/chromium"
