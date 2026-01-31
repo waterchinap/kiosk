@@ -13,7 +13,7 @@
 - 系统状态监控
 - Web管理面板，可视化操作所有功能
 - 消除Chromium自动化控制提示
-- 自动HTTP服务器提供内容文件（解决浏览器安全策略限制）
+- 简化的单服务器架构（不再需要单独的内容HTTP服务器）
 
 ## 系统要求
 
@@ -98,7 +98,7 @@ systemd_inhibit_args:
 - `~/00works/shareslide/reveal/cn399317.html`
 - 会被展开为 `/home/user/00works/shareslide/reveal/cn399317.html` (假设用户主目录是 `/home/user`)
 
-**注意**：系统会自动启动一个专用的HTTP服务器来提供这些内容文件，以解决浏览器对 `file://` 协议的安全限制。
+**注意**：内容文件通过FastAPI服务器的`/reveal`路径提供，解决了浏览器对 `file://` 协议的安全限制。
 
 ### 4. 运行
 
@@ -112,11 +112,10 @@ uv run kiosk
 
 服务启动后，将在指定端口上运行API服务器，并启动Chromium Kiosk模式显示内容。
 
-**重要说明**：系统会自动启动两个HTTP服务器：
-1. 主服务器（默认端口8000）：提供API和管理界面
-2. 内容服务器（动态端口）：专门提供内容文件（解决浏览器对file://协议的安全限制）
+**重要说明**：系统只启动一个HTTP服务器：
+1. 主服务器（默认端口8000）：提供API、管理界面和内容文件
 
-Chromium将打开一个特殊的控制器页面（revealdisplay.html），该页面使用JavaScript管理内容切换。
+Chromium将打开一个特殊的控制器页面（/reveal/revealdisplay.html），该页面使用JavaScript管理内容切换。
 
 ## API 接口
 
@@ -152,31 +151,27 @@ Chromium将打开一个特殊的控制器页面（revealdisplay.html），该页
 
 ### 新架构概述
 
-系统现在采用前后端分离的架构：
+系统现在采用简化的单服务器架构：
 
 1. **FastAPI后端**：
    - 提供API服务和管理界面
-   - 启动专用的内容HTTP服务器
    - 控制Chromium浏览器实例
+   - 通过`/reveal`路径提供内容文件
 
-2. **内容HTTP服务器**：
-   - 专门提供内容文件（HTML、CSS、JS等）
-   - 解决浏览器对`file://`协议的安全限制
-   - 由FastAPI后端自动启动和管理
-
-3. **revealdisplay.html前端控制器**：
-   - 位于Chromium浏览器中
+2. **revealdisplay.html前端控制器**：
+   - 位于Chromium浏览器中，通过`/reveal/revealdisplay.html`访问
    - 使用iframe显示内容
    - 通过JavaScript实现内容切换
    - 使用History API管理浏览历史
    - 实现定时切换和循环播放功能
+   - 通过API获取内容列表和配置
 
 ### 内容切换工作原理
 
-1. FastAPI后端将内容列表和显示时长作为URL参数传递给revealdisplay.html
-2. revealdisplay.html解析URL参数获取内容列表
+1. FastAPI后端启动Chromium浏览器访问`/reveal/revealdisplay.html`
+2. revealdisplay.html通过API端点`/api/status`获取内容列表和配置
 3. JavaScript控制器按设定的时间间隔自动切换内容
-4. 切换通过更改iframe的src属性实现
+4. 切换通过更改iframe的src属性实现（使用`/reveal/`路径）
 5. History API用于管理浏览历史，支持浏览器前进后退功能
 
 ## 使用场景
@@ -204,14 +199,13 @@ Chromium将打开一个特殊的控制器页面（revealdisplay.html），该页
    - 检查 `systemd_inhibit_args` 配置
 
 4. **浏览器安全策略错误**
-   - 确认内容文件可通过HTTP服务器访问
+   - 确认内容文件可通过`/reveal`路径访问
    - 检查浏览器控制台是否有跨域或安全策略错误
 
 ### 日志查看
 
 运行服务时，会输出详细的日志信息，可用于排查问题：
 - FastAPI服务器日志显示在控制台
-- 内容HTTP服务器日志也会输出到控制台
 - Chromium浏览器控制台日志可通过开发者工具查看
 
 ## 注意事项
@@ -222,4 +216,4 @@ Chromium将打开一个特殊的控制器页面（revealdisplay.html），该页
 - 如果systemd-inhibit不可用，系统会自动使用备用方法防止屏幕熄灭
 - 内容切换功能现在由前端JavaScript控制器处理，无需重启浏览器
 - Chromium顶部的自动化控制提示已被消除
-- 系统会自动启动专用的HTTP服务器来提供内容文件，以解决浏览器安全策略限制
+- 系统通过`/reveal`路径提供内容文件，以解决浏览器安全策略限制

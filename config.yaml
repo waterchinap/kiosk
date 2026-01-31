@@ -8,8 +8,8 @@ chromium_args:
 chromium_path: /usr/bin/chromium
 content_directory: ~/00works/shareslide/reveal
 content_durations:
-- 15
-- 15
+- 30
+- 30
 content_list:
 - news_em.html
 - cn_news.html

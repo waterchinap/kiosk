@@ -237,36 +237,9 @@
             }
 
             contentList = list.map(item => {
-                // 如果是字符串类型的路径，处理成正确的URL格式
+                // 由于现在所有文件都在同一目录下，直接使用相对路径
                 if (typeof item === 'string') {
-                    // 如果已经是HTTP URL，直接使用
-                    if (item.startsWith('http://') || item.startsWith('https://')) {
-                        return item;
-                    }
-                    // 如果是file:// URL，直接使用
-                    else if (item.startsWith('file://')) {
-                        return item;
-                    }
-                    // 否则，假定是文件路径，需要转换为HTTP URL
-                    else {
-                        // 从URL参数获取内容服务器端口
-                        const urlParams = new URLSearchParams(window.location.search);
-                        const contentServerPort = urlParams.get('content_server_port');
-
-                        if (contentServerPort) {
-                            // 如果有内容服务器端口，构造HTTP URL
-                            if (item.startsWith('/')) {
-                                // 绝对路径
-                                return `http://127.0.0.1:${contentServerPort}${item}`;
-                            } else {
-                                // 相对路径
-                                return `http://127.0.0.1:${contentServerPort}/${item}`;
-                            }
-                        } else {
-                            // 如果没有内容服务器端口，尝试使用file://协议
-                            return `file://${item}`;
-                        }
-                    }
+                    return item; // 直接返回相对路径
                 }
                 return item;
             });
@@ -274,7 +247,7 @@
             // 处理时长：可能是全局时长（数字）或每个内容的时长（数组）
             if (Array.isArray(duration)) {
                 // 如果是数组，表示每个内容有自己的时长
-                contentDurations = duration.map(d => typeof d === 'number' ? d * 1000 : 30000); // 转换为毫秒
+                contentDurations = duration;
                 displayDuration = contentDurations[currentIndex] || 30000; // 使用当前内容的时长
             } else {
                 // 如果是单个数字，表示全局时长
@@ -293,45 +266,39 @@
             }
         }
 
-        // 从URL参数获取配置
-        function getConfigFromUrl() {
-            const urlParams = new URLSearchParams(window.location.search);
-            const config = {};
-
-            if (urlParams.has('content')) {
-                try {
-                    // 从URL参数获取内容列表（JSON格式）
-                    // 需要双重解码，因为FastAPI可能对URL进行了编码
-                    let contentParam = urlParams.get('content');
-                    contentParam = decodeURIComponent(contentParam);
-                    config.contentList = JSON.parse(contentParam);
-                } catch (e) {
-                    console.error('解析内容列表失败:', e);
+        // 从后端API获取配置
+        async function getConfigFromApi() {
+            try {
+                const response = await fetch('/api/status');
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
                 }
-            }
+                const data = await response.json();
 
-            if (urlParams.has('duration')) {
-                try {
-                    // 持续时间可能是单个数字（全局时长）或数组（每个内容的时长）
-                    let durationParam = urlParams.get('duration');
-                    durationParam = decodeURIComponent(durationParam);
-                    const parsedDuration = JSON.parse(durationParam);
+                // 处理内容列表，转换为完整的URL
+                const contentList = data.config.content_list.map(file => {
+                    // 使用/reveal/路径前缀，因为内容文件在reveal目录下
+                    return `/reveal/${file}`;
+                });
 
-                    if (Array.isArray(parsedDuration)) {
-                        // 如果是数组，表示每个内容有不同的时长
-                        config.duration = parsedDuration;
-                    } else {
-                        // 如果是单个数字，表示全局时长
-                        config.duration = parseInt(parsedDuration) * 1000; // 转换为毫秒
-                    }
-                } catch (e) {
-                    console.error('解析持续时间失败:', e);
-                    // 如果解析失败，尝试作为普通数字处理
-                    config.duration = parseInt(urlParams.get('duration')) * 1000;
+                // 处理时长配置
+                let duration;
+                if (data.config.content_durations && data.config.content_durations.length > 0) {
+                    // 如果有单独的内容时长配置，使用它
+                    duration = data.config.content_durations.map(d => d * 1000); // 转换为毫秒
+                } else {
+                    // 否则使用全局时长
+                    duration = data.config.display_duration * 1000; // 转换为毫秒
                 }
-            }
 
-            return config;
+                return {
+                    contentList: contentList,
+                    duration: duration
+                };
+            } catch (error) {
+                console.error('从API获取配置失败:', error);
+                return null;
+            }
         }
 
         // 事件监听器
@@ -384,70 +351,22 @@
         });
 
         // 页面加载完成后初始化
-        window.onload = function() {
-            // 尝试从URL参数获取配置
-            const config = getConfigFromUrl();
+        window.onload = async function() {
+            // 从后端API获取配置
+            const config = await getConfigFromApi();
 
-            if (config.contentList && config.contentList.length > 0) {
-                // 使用从URL获取的配置
+            if (config && config.contentList && config.contentList.length > 0) {
+                // 使用从API获取的配置
                 setContentList(config.contentList, config.duration || 30000);
-
-                // 如果URL中有特定幻灯片参数，跳转到该幻灯片
-                const urlParams = new URLSearchParams(window.location.search);
-                if (urlParams.has('slide')) {
-                    const slideIndex = parseInt(urlParams.get('slide'));
-                    if (!isNaN(slideIndex)) {
-                        showContent(slideIndex);
-                    }
-                } else {
-                    // 如果没有特定幻灯片参数，显示第一张并开始播放
-                    showContent(0);
-                }
 
                 // 如果没有明确暂停，自动开始播放
                 setTimeout(startPlayback, 1000);
             } else {
-                // 如果没有从URL获取到配置，尝试从后端API获取
-                fetchContentListFromAPI();
+                console.error('无法从后端获取配置');
             }
         };
 
-        // 从后端API获取内容列表
-        async function fetchContentListFromAPI() {
-            // 只有在没有通过URL参数获得配置的情况下才从API获取
-            console.log('尝试从API获取内容列表...');
-            try {
-                const response = await fetch('/api/status');
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                const data = await response.json();
-
-                if (data.config && data.config.content_list && data.config.content_list.length > 0) {
-                    // 处理内容路径
-                    const contentPaths = data.config.content_list.map(path => {
-                        if (typeof path === 'string') {
-                            // 如果是绝对路径，直接使用；否则相对于content_directory
-                            if (path.startsWith('/')) {
-                                return `file://${path}`;
-                            } else {
-                                return `file://${data.config.content_directory}/${path}`;
-                            }
-                        }
-                        return path;
-                    });
-
-                    setContentList(contentPaths, data.config.display_duration * 1000);
-
-                    // 自动开始播放
-                    setTimeout(startPlayback, 1000);
-                } else {
-                    console.error('未找到有效的内容列表');
-                }
-            } catch (error) {
-                console.error('从API获取内容列表失败:', error);
-            }
-        }
+        // 移除旧的fetchContentListFromAPI函数，因为我们现在使用新的API获取配置方式
 
         // 允许外部通过postMessage控制
         window.addEventListener('message', function(event) {
